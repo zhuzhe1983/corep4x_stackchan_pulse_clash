@@ -1,0 +1,21 @@
+dependencies:
+  espressif/cmake_utilities:
+    component_hash: afc935d5a93cda71ce3223b817de128d07484439d585e6fe613bde820e17f36a
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=4.1'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.4.1
+  idf:
+    source:
+      type: idf
+    version: 5.5.3
+direct_dependencies:
+- espressif/cmake_utilities
+- idf
+manifest_hash: c6fb13f9e28db527921f7b0c3f195f19f17053e6a1d16a7772c7bea6b3c9fe97
+target: esp32p4
+version: 2.0.0
