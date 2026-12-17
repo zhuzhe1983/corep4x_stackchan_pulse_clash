@@ -17,9 +17,10 @@ A cozy tabletop collectible card battle game for **M5Stack CoreP4X (2.64" 480×4
   - Hand cards (`92×98px`) and deployed board units (`144×66px`) maintain fixed readable widths and support smooth **horizontal swipe scrolling** when overflowing.
 - **Expressive StackChan Rival (OLED + Servo + RGB + Digital-Pulse SFX)**
   - 3/4 ceramic StackChan avatar with live tilted OLED expressions reacting to advantage, tension, danger, and direct hits — synced with SCS0009 servo body motion, PY32L020 RGB effects, and 19 synthesized PWM/LFSR/FM chiptune SFX on ES8311.
-- **NTAG215 NFC Player Card Studio (50-Card Collection & Deck Viewer)**
-  - Tap any blank/uninitialized NFC card to register your name, open **5 starter packs × 10 cards = 50 collectible cards**, build your **12-card active deck**, and write & read-back verify directly onto an NTAG215 card (`~185B / 504B` NDEF JSON) or bind via UID in NVS.
-  - Displays the currently tapped player's name in the top bar and title screen; tap to inspect your full 12-card deck anytime.
+- **Hearthstone-Inspired Deck Studio & NTAG215 NFC Player Cards (50-Card Collection)**
+  - Tap any blank/uninitialized NFC card to register your name, open **5 starter packs × 10 cards = 50 collectible cards**, and write & read-back verify directly onto an NTAG215 card (`~185B / 504B` NDEF JSON) or bind via UID in NVS.
+  - **My Deck Showcase (`DECK_VIEW`)**: Top player deck box header with an interactive **6-bar Mana Curve histogram**, left cost-sorted scrollable **Card Strip** (with `×2` grouping & shell rarity stripes), and right **Hero Collector Card Showcase** (`180×194px` big card art, shell bonus pill, wrapped card text & rarity breakdown).
+  - **Split-Screen Deck Builder (`DECK_BUILD`)**: Left filterable cost-sorted **Collection Binder** (`All / Unit / Add-on / Tactic` + swipeable 3×2 pages) paired with a right **Live Deck Strip** (tap right strip to remove, watch the live Mana Curve update on every tap, plus 1-tap `Clear` & `Auto Deck`).
 - **Battle History Log, Turn Timer & Full Trilingual i18n**
   - Battle event banners hold for `0.5s` then fly into the top-left Turn pill in 3–4 frames; tap the Turn pill anytime to open the fullscreen scrollable **Battle Log**.
   - Optional turn countdown (**OFF / 15s / 30s**) with live draining progress bar (automatically pauses in menus/logs).

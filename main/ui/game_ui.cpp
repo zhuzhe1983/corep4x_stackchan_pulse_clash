@@ -153,6 +153,228 @@ struct ExitMenuGeom {
     }
 };
 
+// ============================================================================
+// Hearthstone x Concept C Tabletop Deck Studio Helpers (Sorted Strip & Curve!)
+// ============================================================================
+struct DeckStripItem {
+    uint8_t   card_id = 0;
+    CardShell shell = CardShell::GREEN;
+    uint8_t   cost = 1;
+    uint8_t   count = 1;
+    int16_t   first_col_idx = -1;
+};
+
+struct DeckStats {
+    int total = 0;
+    int unique_count = 0;
+    int curve[6] = {};     // costs 1..6 (0->1, >=6->6)
+    int kind_cnt[3] = {};  // 0=MAIN, 1=ATTACHMENT, 2=SPELL
+    int shell_cnt[4] = {}; // 0=GREEN, 1=BLUE, 2=PURPLE, 3=RED
+    DeckStripItem items[64] = {};
+};
+
+void addPackedToDeckStats(DeckStats& st, uint8_t packed, int col_idx) {
+    uint8_t cid = unpackCardId(packed);
+    CardShell sh = unpackCardShell(packed);
+    const auto& c = getCardDef(cid);
+
+    st.total++;
+    int b = std::clamp(static_cast<int>(c.cost), 1, 6) - 1;
+    st.curve[b]++;
+    int k = static_cast<int>(c.kind);
+    if (k >= 0 && k < 3) st.kind_cnt[k]++;
+    int s = static_cast<int>(sh);
+    if (s >= 0 && s < 4) st.shell_cnt[s]++;
+
+    for (int i = 0; i < st.unique_count; ++i) {
+        if (st.items[i].card_id == cid && st.items[i].shell == sh) {
+            st.items[i].count++;
+            return;
+        }
+    }
+    if (st.unique_count < 64) {
+        DeckStripItem& it = st.items[st.unique_count++];
+        it.card_id = cid;
+        it.shell = sh;
+        it.cost = static_cast<uint8_t>(c.cost);
+        it.count = 1;
+        it.first_col_idx = static_cast<int16_t>(col_idx);
+    }
+}
+
+void sortDeckStats(DeckStats& st) {
+    std::sort(st.items, st.items + st.unique_count, [](const DeckStripItem& a, const DeckStripItem& b) {
+        if (a.cost != b.cost) return a.cost < b.cost;
+        if (a.card_id != b.card_id) return a.card_id < b.card_id;
+        return static_cast<int>(a.shell) > static_cast<int>(b.shell);
+    });
+}
+
+DeckStats buildProfileDeckStats(const PlayerProfile& prof) {
+    DeckStats st;
+    for (int i = 0; i < prof.deck_count; ++i) {
+        uint8_t ci = prof.deck[i];
+        if (ci < prof.collection_count) {
+            addPackedToDeckStats(st, prof.collection[ci], ci);
+        }
+    }
+    sortDeckStats(st);
+    return st;
+}
+
+DeckStats buildDefaultDeckStats(const PulseEngine& eng) {
+    DeckStats st;
+    const auto& init_d = eng.initialDeck(0);
+    if (!init_d.empty()) {
+        for (size_t i = 0; i < init_d.size(); ++i) {
+            addPackedToDeckStats(st, init_d[i], static_cast<int>(i));
+        }
+    } else {
+        for (uint8_t i = 0; i < 12; ++i) {
+            addPackedToDeckStats(st, packCardByte(i, CardShell::GREEN), i);
+        }
+    }
+    sortDeckStats(st);
+    return st;
+}
+
+int buildFilteredCollection(const PlayerProfile& prof, int filter, int out_indices[64]) {
+    int n = 0;
+    for (int i = 0; i < prof.collection_count && n < 64; ++i) {
+        const auto& c = getCardDef(unpackCardId(prof.collection[i]));
+        if (filter == 1 && c.kind != CardKind::MAIN) continue;
+        if (filter == 2 && c.kind != CardKind::ATTACHMENT) continue;
+        if (filter == 3 && c.kind != CardKind::SPELL) continue;
+        out_indices[n++] = i;
+    }
+    std::sort(out_indices, out_indices + n, [&](int ia, int ib) {
+        uint8_t pa = prof.collection[ia];
+        uint8_t pb = prof.collection[ib];
+        const auto& ca = getCardDef(unpackCardId(pa));
+        const auto& cb = getCardDef(unpackCardId(pb));
+        if (ca.cost != cb.cost) return ca.cost < cb.cost;
+        if (ca.id != cb.id) return ca.id < cb.id;
+        int sa = static_cast<int>(unpackCardShell(pa));
+        int sb = static_cast<int>(unpackCardShell(pb));
+        if (sa != sb) return sa > sb;
+        return ia < ib;
+    });
+    return n;
+}
+
+struct DeckViewGeom {
+    Rect header, btn_back, curve_box;
+    Rect strip_panel, strip_list;
+    int strip_row_h, strip_gap;
+    Rect stage_panel, hero_card, rarity_pill, desc_box;
+    int shells_cy;
+    Rect btn_edit, btn_new, btn_forge;
+
+    static DeckViewGeom make(const UiLayout& L) {
+        DeckViewGeom G = {};
+        if (!L.compact) {
+            G.header      = { 0, 0, 480, 62 };
+            G.btn_back    = { 8, 12, 74, 38 };
+            G.curve_box   = { 322, 6, 150, 50 };
+            G.strip_panel = { 10, 68, 220, 340 };
+            G.strip_list  = { 14, 72, 212, 332 };
+            G.strip_row_h = 38;
+            G.strip_gap   = 4;
+            G.stage_panel = { 238, 68, 232, 340 };
+            G.hero_card   = { 264, 78, 180, 194 };
+            G.rarity_pill = { 250, 279, 208, 24 };
+            G.desc_box    = { 248, 309, 212, 62 };
+            G.shells_cy   = 390;
+            G.btn_edit    = { 10, 416, 224, 54 };
+            G.btn_new     = { 246, 416, 224, 54 };
+            G.btn_forge   = { 10, 416, 460, 54 };
+        } else {
+            G.header      = { 0, 0, 320, 34 };
+            G.btn_back    = { 4, 5, 52, 24 };
+            G.curve_box   = { 226, 3, 90, 28 };
+            G.strip_panel = { 4, 38, 156, 166 };
+            G.strip_list  = { 6, 40, 152, 162 };
+            G.strip_row_h = 26;
+            G.strip_gap   = 2;
+            G.stage_panel = { 164, 38, 152, 166 };
+            G.hero_card   = { 188, 42, 104, 108 };
+            G.rarity_pill = { 168, 152, 144, 16 };
+            G.desc_box    = { 168, 170, 144, 32 };
+            G.shells_cy   = 0;
+            G.btn_edit    = { 6, 208, 152, 28 };
+            G.btn_new     = { 162, 208, 152, 28 };
+            G.btn_forge   = { 6, 208, 308, 28 };
+        }
+        return G;
+    }
+};
+
+struct DeckBuildGeom {
+    Rect header, btn_back, curve_box;
+    Rect filter_btn[4];
+    Rect binder_area;
+    int grid_x, grid_y, cw, ch, cgap;
+    Rect btn_prev, btn_next;
+    int page_cx, page_cy;
+    Rect strip_panel, strip_list;
+    int strip_row_h, strip_gap;
+    Rect btn_clear, btn_auto, btn_write;
+
+    static DeckBuildGeom make(const UiLayout& L) {
+        DeckBuildGeom G = {};
+        if (!L.compact) {
+            G.header    = { 0, 0, 480, 62 };
+            G.btn_back  = { 8, 12, 74, 38 };
+            G.curve_box = { 322, 6, 150, 50 };
+
+            const int fw = 70, fgap = 4;
+            for (int i = 0; i < 4; ++i) {
+                G.filter_btn[i] = { 8 + i * (fw + fgap), 68, fw, 30 };
+            }
+            G.binder_area = { 8, 102, 294, 268 };
+            G.grid_x = 8; G.grid_y = 104;
+            G.cw = 94; G.ch = 128; G.cgap = 6;
+            G.btn_prev = { 8, 374, 64, 34 };
+            G.btn_next = { 238, 374, 64, 34 };
+            G.page_cx  = 155; G.page_cy = 391;
+
+            G.strip_panel = { 308, 68, 164, 340 };
+            G.strip_list  = { 312, 96, 156, 308 };
+            G.strip_row_h = 32;
+            G.strip_gap   = 3;
+
+            G.btn_clear = { 8,   418, 96,  52 };
+            G.btn_auto  = { 112, 418, 148, 52 };
+            G.btn_write = { 268, 418, 204, 52 };
+        } else {
+            G.header    = { 0, 0, 320, 34 };
+            G.btn_back  = { 4, 5, 52, 24 };
+            G.curve_box = { 226, 3, 90, 28 };
+
+            const int fw = 47, fgap = 2;
+            for (int i = 0; i < 4; ++i) {
+                G.filter_btn[i] = { 4 + i * (fw + fgap), 37, fw, 20 };
+            }
+            G.binder_area = { 4, 59, 194, 122 };
+            G.grid_x = 4; G.grid_y = 60;
+            G.cw = 62; G.ch = 58; G.cgap = 4;
+            G.btn_prev = { 4, 183, 44, 21 };
+            G.btn_next = { 154, 183, 44, 21 };
+            G.page_cx  = 101; G.page_cy = 193;
+
+            G.strip_panel = { 202, 37, 114, 167 };
+            G.strip_list  = { 204, 54, 110, 148 };
+            G.strip_row_h = 24;
+            G.strip_gap   = 2;
+
+            G.btn_clear = { 4,   208, 64,  28 };
+            G.btn_auto  = { 72,  208, 108, 28 };
+            G.btn_write = { 184, 208, 132, 28 };
+        }
+        return G;
+    }
+};
+
 } // namespace
 
 void PulseClashUi::init(int screen_w, int screen_h) {
@@ -236,8 +458,11 @@ void PulseClashUi::enterMyDeckView(uint32_t now_ms) {
     settings_open_ = false;
     exit_menu_open_ = false;
     log_open_ = false;
-    deck_view_page_ = 0;
-    deck_view_sel_ = -1;
+    deck_view_page_ = -1; // -1 = no Mana Curve cost highlight
+    deck_view_sel_ = 0;   // Auto-showcase first card on right stage immediately!
+    deck_strip_scroll_ = 0;
+    deck_strip_dragging_ = false;
+    deck_did_drag_ = false;
     screen_ = ScreenMode::DECK_VIEW;
     lockInputs(now_ms, 240);
 }
@@ -252,6 +477,8 @@ void PulseClashUi::beginPlayerInitWizard(uint32_t now_ms, bool skip_ask) {
     opened_packs_mask_ = 0;
     view_pack_idx_ = 0;
     deck_page_ = 0;
+    deck_filter_ = 0;
+    deck_strip_scroll_ = 0;
     write_done_ok_ = false;
     screen_ = skip_ask ? ScreenMode::NAME_INPUT : ScreenMode::NFC_INIT_ASK;
     lockInputs(now_ms, 280);
@@ -264,6 +491,10 @@ void PulseClashUi::enterDeckBuilderForActive(uint32_t now_ms) {
     log_open_ = false;
     draft_profile_ = active_profile_;
     deck_page_ = 0;
+    deck_filter_ = 0;
+    deck_strip_scroll_ = 0;
+    deck_strip_dragging_ = false;
+    deck_did_drag_ = false;
     write_done_ok_ = false;
     screen_ = ScreenMode::DECK_BUILD;
     lockInputs(now_ms, 280);
@@ -284,6 +515,8 @@ void PulseClashUi::lockInputs(uint32_t now_ms, uint32_t duration_ms) {
     last_tap_unit_slot_ = -1;
     scroll_zone_ = ScrollZone::NONE;
     drag_axis_ = DragAxis::NONE;
+    deck_strip_dragging_ = false;
+    deck_did_drag_ = false;
 }
 
 void PulseClashUi::pushBattleLog(int seat, int card_id, CardShell shell, const char* text) {
@@ -577,8 +810,9 @@ void PulseClashUi::onNfcTag(const NfcTagEvent& tag, uint32_t now_ms) {
     if (tag.kind == NfcCardKind::PLAYER_CARD && tag.has_player_profile) {
         active_profile_ = tag.profile;
         active_profile_.loaded = true;
-        deck_view_page_ = 0;
-        deck_view_sel_ = -1;
+        deck_view_page_ = -1;
+        deck_view_sel_ = 0;
+        deck_strip_scroll_ = 0;
         char msg[96];
         snprintf(msg, sizeof(msg),
                  tr("欢迎回来，%s！(50卡/12出战)", "Welcome back, %s! (50/12)", "おかえり %s！(50枚/12編成)"),
@@ -676,6 +910,18 @@ void PulseClashUi::onTouch(const TouchPoint& pt, uint32_t now_ms) {
             }
             log_consumed_press_ = false;
 
+            // Smooth vertical Card Strip scrolling in Hearthstone DECK_VIEW / DECK_BUILD
+            deck_strip_dragging_ = false;
+            deck_did_drag_ = false;
+            if (screen_ == ScreenMode::DECK_VIEW) {
+                handleDeckViewDrag(pt.x, pt.y, true);
+                return;
+            }
+            if (screen_ == ScreenMode::DECK_BUILD) {
+                handleDeckBuildDrag(pt.x, pt.y, true);
+                return;
+            }
+
             // In DUEL: arm horizontal scroll on overflowing hand/board rows (works anytime!)
             // plus vertical drag/hold tracking on hand cards or ready units during player's turn.
             scroll_zone_ = ScrollZone::NONE;
@@ -750,6 +996,14 @@ void PulseClashUi::onTouch(const TouchPoint& pt, uint32_t now_ms) {
                 }
                 return;
             }
+            if (screen_ == ScreenMode::DECK_VIEW) {
+                handleDeckViewDrag(pt.x, pt.y, false);
+                return;
+            }
+            if (screen_ == ScreenMode::DECK_BUILD) {
+                handleDeckBuildDrag(pt.x, pt.y, false);
+                return;
+            }
 
             // Disambiguate Horizontal Row Scrolling vs Vertical Swipe-Up Play/Attack!
             int dx = pt.x - press_x_;
@@ -807,6 +1061,32 @@ void PulseClashUi::onTouch(const TouchPoint& pt, uint32_t now_ms) {
         }
         if (log_consumed_press_) {
             log_consumed_press_ = false;
+            return;
+        }
+
+        if (screen_ == ScreenMode::DECK_VIEW || screen_ == ScreenMode::DECK_BUILD) {
+            bool was_drag = deck_did_drag_;
+            deck_strip_dragging_ = false;
+            deck_did_drag_ = false;
+            if (was_drag) return;
+            // In DECK_BUILD, horizontal swipe inside the left binder flips pages cleanly!
+            if (screen_ == ScreenMode::DECK_BUILD) {
+                const DeckBuildGeom G = DeckBuildGeom::make(L_);
+                int dx = last_x_ - press_x_;
+                if (G.binder_area.contains(press_x_, press_y_) && std::abs(dx) >= 38 && std::abs(dx) > std::abs(dy)) {
+                    int indices[64];
+                    int total = buildFilteredCollection(draft_profile_, deck_filter_, indices);
+                    int pages = std::max(1, (total + 5) / 6);
+                    if (pages > 1) {
+                        deck_page_ = (dx < 0) ? ((deck_page_ + 1) % pages) : ((deck_page_ + pages - 1) % pages);
+                        AudioSynth::instance().play(SfxId::UI_TAP);
+                    }
+                    return;
+                }
+            }
+            if (std::abs(last_x_ - press_x_) <= 36 && std::abs(last_y_ - press_y_) <= 36) {
+                handleTapAt(press_x_, press_y_, now_ms);
+            }
             return;
         }
 
@@ -1036,80 +1316,91 @@ void PulseClashUi::handleExitMenuTap(int x, int y, uint32_t now_ms) {
     }
 }
 
+void PulseClashUi::handleDeckViewDrag(int x, int y, bool is_start) {
+    const DeckViewGeom G = DeckViewGeom::make(L_);
+    if (is_start) {
+        if (G.strip_panel.contains(x, y)) {
+            deck_strip_dragging_ = true;
+            deck_drag_start_y_ = y;
+            deck_drag_start_scroll_ = deck_strip_scroll_;
+        }
+        return;
+    }
+    if (!deck_strip_dragging_) return;
+    int dy = y - deck_drag_start_y_;
+    if (std::abs(dy) >= 10) deck_did_drag_ = true;
+    DeckStats st = (active_profile_.loaded && active_profile_.deck_count > 0)
+                 ? buildProfileDeckStats(active_profile_)
+                 : buildDefaultDeckStats(eng_);
+    int content_h = st.unique_count * (G.strip_row_h + G.strip_gap);
+    int max_scroll = std::max(0, content_h - G.strip_list.h);
+    deck_strip_scroll_ = std::clamp(deck_drag_start_scroll_ - dy, 0, max_scroll);
+}
+
 void PulseClashUi::handleDeckViewTap(int x, int y, uint32_t now_ms) {
-    Rect btn_back = L_.compact ? Rect{ 4, 2, 58, 20 } : Rect{ 10, 6, 84, 34 };
-    if (btn_back.contains(x, y)) {
+    const DeckViewGeom G = DeckViewGeom::make(L_);
+    if (G.btn_back.contains(x, y)) {
         AudioSynth::instance().play(SfxId::CARD_SELECT);
         screen_ = return_screen_;
         lockInputs(now_ms, 240);
         return;
     }
 
-    // Build current card list (12-card active NFC deck OR current match default deck)
-    int total_cards = 0;
-    if (active_profile_.loaded && active_profile_.deck_count > 0) {
-        total_cards = active_profile_.deck_count;
-    } else if (!eng_.initialDeck(0).empty()) {
-        total_cards = static_cast<int>(eng_.initialDeck(0).size());
-    } else {
-        total_cards = 12;
+    DeckStats st = (active_profile_.loaded && active_profile_.deck_count > 0)
+                 ? buildProfileDeckStats(active_profile_)
+                 : buildDefaultDeckStats(eng_);
+    const int content_h = st.unique_count * (G.strip_row_h + G.strip_gap);
+    const int max_scroll = std::max(0, content_h - G.strip_list.h);
+    deck_strip_scroll_ = std::clamp(deck_strip_scroll_, 0, max_scroll);
+
+    // Interactive Hearthstone Mana Curve tap -> jump to first card of that cost!
+    if (G.curve_box.contains(x, y) && st.unique_count > 0) {
+        int col = std::clamp(((x - G.curve_box.x) * 6) / std::max(1, G.curve_box.w), 0, 5);
+        int target_cost = col + 1;
+        deck_view_page_ = (deck_view_page_ == col) ? -1 : col;
+        for (int i = 0; i < st.unique_count; ++i) {
+            int c_bucket = std::clamp(static_cast<int>(st.items[i].cost), 1, 6);
+            if (c_bucket == target_cost) {
+                deck_view_sel_ = i;
+                int row_top = i * (G.strip_row_h + G.strip_gap);
+                deck_strip_scroll_ = std::clamp(row_top - G.strip_row_h, 0, max_scroll);
+                break;
+            }
+        }
+        AudioSynth::instance().play(SfxId::CARD_SELECT);
+        return;
     }
 
-    const int cols = L_.compact ? 4 : 4;
-    const int rows = L_.compact ? 2 : 3;
-    const int per_page = cols * rows;
-    const int total_pages = std::max(1, (total_cards + per_page - 1) / per_page);
-    deck_view_page_ = std::clamp(deck_view_page_, 0, total_pages - 1);
-
-    int gx0 = L_.compact ? 6 : 12;
-    int gy0 = L_.compact ? 26 : 52;
-    int gap = L_.compact ? 4 : 6;
-    int cw  = (L_.w - gx0 * 2 - (cols - 1) * gap) / cols;
-    int ch  = L_.compact ? 82 : 104;
-
-    for (int row = 0; row < rows; ++row) {
-        for (int col = 0; col < cols; ++col) {
-            int idx = deck_view_page_ * per_page + row * cols + col;
-            if (idx >= total_cards) continue;
-            Rect r = { gx0 + col * (cw + gap), gy0 + row * (ch + gap), cw, ch };
-            if (r.contains(x, y)) {
-                deck_view_sel_ = (deck_view_sel_ == idx) ? -1 : idx;
-                AudioSynth::instance().play(SfxId::CARD_SELECT);
-                return;
-            }
+    // Tap any row in Left Hearthstone Card Strip -> showcase it on Right Hero Stage!
+    if (G.strip_list.contains(x, y) && st.unique_count > 0) {
+        int rel_y = (y - G.strip_list.y) + deck_strip_scroll_;
+        int stride = G.strip_row_h + G.strip_gap;
+        int idx = rel_y / stride;
+        if (idx >= 0 && idx < st.unique_count) {
+            deck_view_sel_ = idx;
+            deck_view_page_ = std::clamp(static_cast<int>(st.items[idx].cost), 1, 6) - 1;
+            AudioSynth::instance().play(SfxId::CARD_SELECT);
+            return;
         }
     }
 
     // Bottom action bar
-    int by = L_.compact ? 204 : 414;
-    int bh = L_.compact ? 30 : 54;
     if (active_profile_.loaded) {
-        if (total_pages > 1) {
-            Rect btn_prev = L_.compact ? Rect{ 6, by, 38, bh } : Rect{ 12, by, 54, bh };
-            Rect btn_next = L_.compact ? Rect{ 48, by, 38, bh } : Rect{ 72, by, 54, bh };
-            Rect btn_edit = L_.compact ? Rect{ 92, by, 114, bh } : Rect{ 134, by, 168, bh };
-            Rect btn_new  = L_.compact ? Rect{ 212, by, 102, bh } : Rect{ 310, by, 158, bh };
-            if (btn_prev.contains(x, y)) { deck_view_page_ = (deck_view_page_ + total_pages - 1) % total_pages; AudioSynth::instance().play(SfxId::UI_TAP); return; }
-            if (btn_next.contains(x, y)) { deck_view_page_ = (deck_view_page_ + 1) % total_pages; AudioSynth::instance().play(SfxId::UI_TAP); return; }
-            if (btn_edit.contains(x, y)) { AudioSynth::instance().play(SfxId::CARD_SELECT); enterDeckBuilderForActive(now_ms); return; }
-            if (btn_new.contains(x, y))  { AudioSynth::instance().play(SfxId::CARD_SELECT); beginPlayerInitWizard(now_ms, true); return; }
-        } else {
-            Rect btn_edit = L_.compact ? Rect{ 8, by, 154, bh } : Rect{ 12, by, 224, bh };
-            Rect btn_new  = L_.compact ? Rect{ 168, by, 144, bh } : Rect{ 246, by, 222, bh };
-            if (btn_edit.contains(x, y)) { AudioSynth::instance().play(SfxId::CARD_SELECT); enterDeckBuilderForActive(now_ms); return; }
-            if (btn_new.contains(x, y))  { AudioSynth::instance().play(SfxId::CARD_SELECT); beginPlayerInitWizard(now_ms, true); return; }
+        if (G.btn_edit.contains(x, y)) {
+            AudioSynth::instance().play(SfxId::CARD_SELECT);
+            enterDeckBuilderForActive(now_ms);
+            return;
+        }
+        if (G.btn_new.contains(x, y)) {
+            AudioSynth::instance().play(SfxId::CARD_SELECT);
+            beginPlayerInitWizard(now_ms, true);
+            return;
         }
     } else {
-        if (total_pages > 1) {
-            Rect btn_prev  = L_.compact ? Rect{ 6, by, 42, bh } : Rect{ 12, by, 62, bh };
-            Rect btn_next  = L_.compact ? Rect{ 52, by, 42, bh } : Rect{ 80, by, 62, bh };
-            Rect btn_forge = L_.compact ? Rect{ 100, by, 214, bh } : Rect{ 150, by, 318, bh };
-            if (btn_prev.contains(x, y)) { deck_view_page_ = (deck_view_page_ + total_pages - 1) % total_pages; AudioSynth::instance().play(SfxId::UI_TAP); return; }
-            if (btn_next.contains(x, y)) { deck_view_page_ = (deck_view_page_ + 1) % total_pages; AudioSynth::instance().play(SfxId::UI_TAP); return; }
-            if (btn_forge.contains(x, y)) { AudioSynth::instance().play(SfxId::CARD_SELECT); beginPlayerInitWizard(now_ms, true); return; }
-        } else {
-            Rect btn_forge = L_.compact ? Rect{ 8, by, L_.w - 16, bh } : Rect{ 12, by, L_.w - 24, bh };
-            if (btn_forge.contains(x, y)) { AudioSynth::instance().play(SfxId::CARD_SELECT); beginPlayerInitWizard(now_ms, true); return; }
+        if (G.btn_forge.contains(x, y)) {
+            AudioSynth::instance().play(SfxId::CARD_SELECT);
+            beginPlayerInitWizard(now_ms, true);
+            return;
         }
     }
 }
@@ -1304,73 +1595,125 @@ void PulseClashUi::handlePackOpenTap(int x, int y, uint32_t now_ms) {
                 }
             }
         } else {
-            // Proceed to 50-to-12 Deck Builder!
+            // Proceed to 50-to-12 Hearthstone Deck Builder!
             if (draft_profile_.deck_count == 0) {
                 autoBuildSmartDeck(draft_profile_);
             }
             deck_page_ = 0;
+            deck_filter_ = 0;
+            deck_strip_scroll_ = 0;
             AudioSynth::instance().play(SfxId::TURN_START);
             screen_ = ScreenMode::DECK_BUILD;
         }
     }
 }
 
+void PulseClashUi::handleDeckBuildDrag(int x, int y, bool is_start) {
+    const DeckBuildGeom G = DeckBuildGeom::make(L_);
+    if (is_start) {
+        if (G.strip_panel.contains(x, y)) {
+            deck_strip_dragging_ = true;
+            deck_drag_start_y_ = y;
+            deck_drag_start_scroll_ = deck_strip_scroll_;
+        }
+        return;
+    }
+    if (!deck_strip_dragging_) return;
+    int dy = y - deck_drag_start_y_;
+    if (std::abs(dy) >= 10) deck_did_drag_ = true;
+    DeckStats st = buildProfileDeckStats(draft_profile_);
+    int content_h = st.unique_count * (G.strip_row_h + G.strip_gap);
+    int max_scroll = std::max(0, content_h - G.strip_list.h);
+    deck_strip_scroll_ = std::clamp(deck_drag_start_scroll_ - dy, 0, max_scroll);
+}
+
 void PulseClashUi::handleDeckBuildTap(int x, int y, uint32_t now_ms) {
+    const DeckBuildGeom G = DeckBuildGeom::make(L_);
+
     // Top-left Back
-    Rect btn_back = L_.compact ? Rect{ 4, 2, 58, 20 } : Rect{ 8, 6, 84, 34 };
-    if (btn_back.contains(x, y)) {
+    if (G.btn_back.contains(x, y)) {
         AudioSynth::instance().play(SfxId::CARD_SELECT);
         screen_ = active_profile_.loaded ? ScreenMode::DECK_VIEW : ScreenMode::PACK_OPEN;
         lockInputs(now_ms, 220);
         return;
     }
 
-    // 5x2 card grid (10 cards per page x 5 pages = 50 cards)
-    int gx0 = L_.compact ? 6 : 12;
-    int gy0 = L_.compact ? 26 : 54;
-    int gap = L_.compact ? 3 : 6;
-    int cw  = (L_.w - gx0 * 2 - 4 * gap) / 5;
-    int ch  = L_.compact ? 84 : 168;
+    // 1. Collection Kind Filter Tabs (All / Main / Attach / Spell)
+    for (int i = 0; i < 4; ++i) {
+        if (G.filter_btn[i].contains(x, y)) {
+            if (deck_filter_ != i) {
+                deck_filter_ = i;
+                deck_page_ = 0;
+                AudioSynth::instance().play(SfxId::CARD_SELECT);
+            }
+            return;
+        }
+    }
+
+    // 2. Left Collection Binder 3x2 grid (tap to add/toggle card!)
+    int indices[64];
+    const int filtered_cnt = buildFilteredCollection(draft_profile_, deck_filter_, indices);
+    const int total_pages = std::max(1, (filtered_cnt + 5) / 6);
+    deck_page_ = std::clamp(deck_page_, 0, total_pages - 1);
+
     for (int row = 0; row < 2; ++row) {
-        for (int col = 0; col < 5; ++col) {
-            int idx = deck_page_ * 10 + row * 5 + col;
-            if (idx >= draft_profile_.collection_count) continue;
-            Rect r = { gx0 + col * (cw + gap), gy0 + row * (ch + gap), cw, ch };
+        for (int col = 0; col < 3; ++col) {
+            int f_idx = deck_page_ * 6 + row * 3 + col;
+            if (f_idx >= filtered_cnt) continue;
+            int col_idx = indices[f_idx];
+            Rect r = { G.grid_x + col * (G.cw + G.cgap), G.grid_y + row * (G.ch + G.cgap), G.cw, G.ch };
             if (r.contains(x, y)) {
-                bool was_in = draft_profile_.isInDeck(idx);
-                if (draft_profile_.toggleDeckCard(idx)) {
+                bool was_in = draft_profile_.isInDeck(col_idx);
+                if (draft_profile_.toggleDeckCard(col_idx)) {
                     AudioSynth::instance().play(was_in ? SfxId::UI_TAP : SfxId::CARD_SELECT);
                 } else {
-                    showToast(tr("已选满 12 张，先点已选卡取消",
-                                 "12 cards full — tap one to remove",
-                                 "12枚選択済・タップで解除"),
-                              Colors::kOrange, now_ms, 1300);
+                    showToast(tr("已选满 12 张，点右侧卡条移除",
+                                 "12/12 full — tap right strip to remove",
+                                 "12枚満杯・右リストから外せます"),
+                              Colors::kOrange, now_ms, 1400);
                 }
                 return;
             }
         }
     }
 
-    // Bottom navigation & write bar
-    int by = L_.compact ? 204 : 412;
-    int bh = L_.compact ? 30 : 56;
-    Rect btn_prev  = L_.compact ? Rect{ 6, by, 44, bh }   : Rect{ 10, by, 68, bh };
-    Rect btn_next  = L_.compact ? Rect{ 54, by, 44, bh }  : Rect{ 84, by, 68, bh };
-    Rect btn_auto  = L_.compact ? Rect{ 104, by, 92, bh } : Rect{ 160, by, 132, bh };
-    Rect btn_write = L_.compact ? Rect{ 202, by, 112, bh } : Rect{ 300, by, 170, bh };
+    // 3. Binder Page Controls
+    if (G.btn_prev.contains(x, y)) {
+        deck_page_ = (deck_page_ + total_pages - 1) % total_pages;
+        AudioSynth::instance().play(SfxId::UI_TAP);
+        return;
+    }
+    if (G.btn_next.contains(x, y)) {
+        deck_page_ = (deck_page_ + 1) % total_pages;
+        AudioSynth::instance().play(SfxId::UI_TAP);
+        return;
+    }
 
-    if (btn_prev.contains(x, y)) {
-        deck_page_ = (deck_page_ + 4) % 5;
+    // 4. Right Live Hearthstone Card Strip (tap any row to REMOVE 1 copy!)
+    if (G.strip_list.contains(x, y)) {
+        DeckStats st = buildProfileDeckStats(draft_profile_);
+        int content_h = st.unique_count * (G.strip_row_h + G.strip_gap);
+        int max_scroll = std::max(0, content_h - G.strip_list.h);
+        deck_strip_scroll_ = std::clamp(deck_strip_scroll_, 0, max_scroll);
+        int rel_y = (y - G.strip_list.y) + deck_strip_scroll_;
+        int idx = rel_y / (G.strip_row_h + G.strip_gap);
+        if (idx >= 0 && idx < st.unique_count && st.items[idx].first_col_idx >= 0) {
+            draft_profile_.toggleDeckCard(st.items[idx].first_col_idx);
+            AudioSynth::instance().play(SfxId::UI_TAP);
+            return;
+        }
+    }
+
+    // 5. Bottom Action Bar: Clear | Auto Deck | Write NFC
+    if (G.btn_clear.contains(x, y)) {
+        draft_profile_.deck_count = 0;
+        deck_strip_scroll_ = 0;
         AudioSynth::instance().play(SfxId::UI_TAP);
         return;
     }
-    if (btn_next.contains(x, y)) {
-        deck_page_ = (deck_page_ + 1) % 5;
-        AudioSynth::instance().play(SfxId::UI_TAP);
-        return;
-    }
-    if (btn_auto.contains(x, y)) {
+    if (G.btn_auto.contains(x, y)) {
         autoBuildSmartDeck(draft_profile_);
+        deck_strip_scroll_ = 0;
         AudioSynth::instance().play(SfxId::TURN_START);
         showToast(tr("已智能配好 12 张均衡卡组！",
                      "Auto-built balanced 12-card deck!",
@@ -1378,7 +1721,7 @@ void PulseClashUi::handleDeckBuildTap(int x, int y, uint32_t now_ms) {
                   Colors::kCyan, now_ms, 1500);
         return;
     }
-    if (btn_write.contains(x, y)) {
+    if (G.btn_write.contains(x, y)) {
         if (draft_profile_.deck_count < kPlayerDeckSize) {
             char msg[96];
             snprintf(msg, sizeof(msg),
@@ -2827,159 +3170,365 @@ void PulseClashUi::renderSettingsOverlay(GfxCanvas& g, uint32_t) {
 }
 
 // ============================================================================
-// My Deck Viewer (Displays Current Tapped NFC User's Name & Active Deck!)
+// Shared Hearthstone x Concept C Deck Studio Visual Primitives
+// ============================================================================
+void PulseClashUi::drawManaCurveWidget(GfxCanvas& g, const Rect& r,
+                                       const int curve[6], int highlight_bucket) const {
+    g.fillRoundRect(r.x, r.y, r.w, r.h, L_.compact ? 5 : 9, rgb565(16, 30, 36));
+    g.drawRoundRect(r.x, r.y, r.w, r.h, L_.compact ? 5 : 9, rgb565(64, 94, 102), 1);
+
+    int max_v = 3;
+    for (int i = 0; i < 6; ++i) max_v = std::max(max_v, curve[i]);
+
+    const int pad_x = L_.compact ? 4 : 7;
+    const int col_w = (r.w - pad_x * 2) / 6;
+    const int bar_w = std::max(6, col_w - (L_.compact ? 3 : 6));
+    const int base_y = r.y + r.h - (L_.compact ? 11 : 17);
+    const int max_bar_h = std::max(6, base_y - (r.y + (L_.compact ? 4 : 7)));
+
+    g.fillRect(r.x + pad_x, base_y, r.w - pad_x * 2, 1, rgb565(56, 82, 90));
+
+    for (int i = 0; i < 6; ++i) {
+        int col_cx = r.x + pad_x + i * col_w + col_w / 2;
+        bool hi = (highlight_bucket == i);
+        if (hi && !L_.compact) {
+            g.fillRoundRect(col_cx - col_w / 2 + 1, r.y + 3, col_w - 2, r.h - 6, 4, rgb565(34, 58, 66));
+        }
+
+        int cnt = curve[i];
+        if (cnt > 0) {
+            int bh = std::max(4, (max_bar_h * cnt) / max_v);
+            uint16_t bcol = (i <= 1) ? Colors::kCozyMint
+                          : (i <= 3) ? Colors::kCozyGold : Colors::kCozyOrange;
+            if (hi) bcol = Colors::kWhite;
+            int bx = col_cx - bar_w / 2;
+            int by = base_y - bh;
+            g.fillRoundRect(bx, by, bar_w, bh, 3, bcol);
+            if (bh >= 6) {
+                g.fillRect(bx + 2, by + 1, std::max(1, bar_w - 4), 2, GfxCanvas::blend(bcol, Colors::kWhite, 90));
+            }
+        }
+        if (!L_.compact) {
+            char lbl[4];
+            snprintf(lbl, sizeof(lbl), "%d", i + 1);
+            g.drawTextCenteredXY(g_font16, col_cx, r.y + r.h - 8, lbl,
+                                 hi ? Colors::kCozyGold : (cnt > 0 ? Colors::kCozyIvory : Colors::kGrayDark), false);
+        }
+    }
+}
+
+void PulseClashUi::drawHeroCollectibleCard(GfxCanvas& g, const Rect& r, uint8_t card_id, CardShell shell) const {
+    const auto& c = getCardDef(card_id);
+    const uint16_t sc = shellColor(shell);
+    const uint16_t bg_col = kindBgColor(c.kind);
+    const bool comp = (r.h < 130);
+    const int rad = comp ? 10 : 16;
+    const int thick = comp ? 4 : 7;
+
+    // Soft collector glow behind the showcase card
+    g.fillRoundRectAlpha(r.x - 4, r.y - 3, r.w + 8, r.h + 8, rad + 4, sc, 75);
+
+    // Molded plastic collector casing with glossy rim
+    g.drawSoftShadowPanel(r.x, r.y, r.w, r.h, rad, sc, GfxCanvas::blend(sc, Colors::kBlack, 75), 2, comp ? 3 : 5);
+    g.fillRect(r.x + rad, r.y + 2, std::max(0, r.w - rad * 2), comp ? 2 : 3, GfxCanvas::blend(sc, Colors::kWhite, 110));
+
+    // Warm cream card face
+    Rect in = { r.x + thick, r.y + thick, r.w - thick * 2, r.h - thick * 2 };
+    g.fillRoundRect(in.x, in.y, in.w, in.h, comp ? 6 : 10, bg_col);
+
+    // Subtle soft circular pedestal behind 3D toy icon
+    int icon_sz = comp ? 54 : 96;
+    int icon_cy = in.y + (comp ? 32 : 58);
+    g.fillCircle(in.cx(), icon_cy + 2, icon_sz / 2 - 2, GfxCanvas::blend(bg_col, sc, 34));
+    VectorArt::drawCardGadgetIcon(g, in.cx(), icon_cy, icon_sz, c, sc);
+
+    // Hero Card Name (big bold Yuanti!)
+    const char* cname = c.name();
+    const BitmapFont& fn = comp
+        ? g_font16
+        : (g.measureText(g_font26, cname) <= in.w - 10 ? g_font26 : g_font20);
+    int name_cy = in.y + (comp ? 70 : 124);
+    if (g.measureText(fn, cname) <= in.w - 8) {
+        g.drawTextCenteredXY(fn, in.cx(), name_cy, cname, Colors::kCozyInk, false);
+    } else {
+        g.drawTextVCenteredClipped(fn, in.x + 4, name_cy, in.w - 8, cname, Colors::kCozyInk, false);
+    }
+
+    // Gold Cost Coin (Top-Left)
+    int coin_r = comp ? 10 : 16;
+    int coin_cx = r.x + coin_r - 1;
+    int coin_cy = r.y + coin_r - 1;
+    g.fillCircle(coin_cx + 1, coin_cy + 2, coin_r, Colors::kShadow);
+    g.fillCircle(coin_cx, coin_cy, coin_r, Colors::kCozyGold);
+    g.drawCircle(coin_cx, coin_cy, coin_r, Colors::kCozyGoldDk, 2);
+    char num[16];
+    snprintf(num, sizeof(num), "%d", c.cost);
+    g.drawTextCenteredXY(comp ? g_font16 : g_font26, coin_cx, coin_cy, num, Colors::kCozyInk, false);
+
+    // Top-right keyword badge (Guard / Rush)
+    if (!comp && (c.guard || c.rush)) {
+        const char* kw = c.guard ? tr("护卫", "GRD", "護衛") : tr("速攻", "RSH", "速攻");
+        int kw_w = g.measureText(g_font16, kw) + 12;
+        int kw_x = r.x + r.w - kw_w - 6;
+        int kw_y = r.y + 6;
+        g.fillRoundRect(kw_x, kw_y, kw_w, 22, 11, c.guard ? Colors::kBlue : Colors::kCozyOrange);
+        g.drawTextCenteredXY(g_font16, kw_x + kw_w / 2, kw_y + 11, kw, Colors::kWhite, false);
+    } else if (c.guard) {
+        VectorArt::drawShieldIcon(g, r.x + r.w - 12, r.y + 12, 5, Colors::kBlue);
+    }
+
+    // Bottom Stats (MAIN: big ATK & HP chips | SPELL/ATTACHMENT: crisp kind tag)
+    if (c.kind == CardKind::MAIN) {
+        int atk = c.attack + shellAtkBonus(shell);
+        int hp  = c.durability + shellHpBonus(shell);
+        uint16_t atk_bg = (shellAtkBonus(shell) > 0) ? Colors::kCozyOrange : Colors::kCozyGold;
+        uint16_t hp_bg  = (shellHpBonus(shell) > 0)  ? Colors::kCozyMint   : Colors::kCozyCoral;
+
+        int sw = comp ? 24 : 44;
+        int sh = comp ? 18 : 28;
+        int cy = r.y + r.h - sh - (comp ? 3 : 6);
+        const BitmapFont& fs = comp ? g_font16 : g_font20;
+
+        g.fillRoundRect(r.x + (comp ? 4 : 8), cy, sw, sh, 8, atk_bg);
+        g.drawRoundRect(r.x + (comp ? 4 : 8), cy, sw, sh, 8, GfxCanvas::blend(atk_bg, Colors::kBlack, 70), 1);
+        snprintf(num, sizeof(num), "%d", atk);
+        g.drawTextCenteredXY(fs, r.x + (comp ? 4 : 8) + sw / 2, cy + sh / 2, num, Colors::kCozyInk, false);
+
+        g.fillRoundRect(r.x + r.w - sw - (comp ? 4 : 8), cy, sw, sh, 8, hp_bg);
+        g.drawRoundRect(r.x + r.w - sw - (comp ? 4 : 8), cy, sw, sh, 8, GfxCanvas::blend(hp_bg, Colors::kBlack, 70), 1);
+        snprintf(num, sizeof(num), "%d", hp);
+        g.drawTextCenteredXY(fs, r.x + r.w - sw / 2 - (comp ? 4 : 8), cy + sh / 2, num, Colors::kCozyInk, false);
+
+        if (!comp) {
+            g.drawTextCenteredXY(g_font16, r.cx(), cy + sh / 2, tr("主控", "UNIT", "本体"), Colors::kGray, false);
+        }
+    } else if (!comp) {
+        const char* klbl = (c.kind == CardKind::ATTACHMENT)
+            ? tr("硬件配件", "ADD-ON", "拡張パーツ")
+            : tr("战术技能", "TACTIC", "タクティクス");
+        uint16_t kcol = (c.kind == CardKind::ATTACHMENT) ? Colors::kCozyMint : Colors::kPurple;
+        int kw = g.measureText(g_font16, klbl) + 18;
+        int ky = r.y + r.h - 32;
+        g.fillRoundRect(r.cx() - kw / 2, ky, kw, 24, 12, kcol);
+        g.drawTextCenteredXY(g_font16, r.cx(), ky + 12, klbl,
+                             (c.kind == CardKind::ATTACHMENT) ? Colors::kCozyInk : Colors::kWhite, false);
+    }
+}
+
+// ============================================================================
+// My Deck Viewer — Hearthstone x Concept C Master-Detail Tabletop Showcase!
 // ============================================================================
 void PulseClashUi::renderDeckView(GfxCanvas& g, uint32_t) {
     g.clear(Colors::kCozyMat);
     g.drawDotGrid(0, 0, L_.w, L_.h, 16, Colors::kCozyMatGrid);
 
+    const DeckViewGeom G = DeckViewGeom::make(L_);
     const BitmapFont& fb = L_.compact ? g_font16 : g_font20;
-    const BitmapFont& fh = L_.compact ? g_font18 : g_font20;
+    DeckStats st = (active_profile_.loaded && active_profile_.deck_count > 0)
+                 ? buildProfileDeckStats(active_profile_)
+                 : buildDefaultDeckStats(eng_);
 
-    int hh = L_.compact ? 24 : 46;
-    g.fillRect(0, 0, L_.w, hh, Colors::kCozyTray);
-    g.fillRect(0, hh - 2, L_.w, 2, Colors::kCozyMint);
+    if (st.unique_count > 0) {
+        deck_view_sel_ = std::clamp(deck_view_sel_, 0, st.unique_count - 1);
+    } else {
+        deck_view_sel_ = -1;
+    }
 
-    Rect btn_back = L_.compact ? Rect{ 4, 2, 58, 20 } : Rect{ 10, 6, 84, 34 };
-    g.fillRoundRect(btn_back.x, btn_back.y, btn_back.w, btn_back.h, 8, Colors::kPanelMid);
-    g.drawRoundRect(btn_back.x, btn_back.y, btn_back.w, btn_back.h, 8, Colors::kGray, 1);
-    g.drawTextCenteredXY(L_.compact ? g_font16 : g_font18, btn_back.cx(), btn_back.cy(),
+    // 1. Top NFC Player Deck Box Header + Interactive Live Mana Curve
+    g.fillRect(G.header.x, G.header.y, G.header.w, G.header.h, Colors::kCozyTray);
+    g.fillRect(0, G.header.h - 2, L_.w, 2, active_profile_.loaded ? Colors::kCozyGold : Colors::kCozyMint);
+
+    g.fillRoundRect(G.btn_back.x, G.btn_back.y, G.btn_back.w, G.btn_back.h, 10, Colors::kPanelMid);
+    g.drawRoundRect(G.btn_back.x, G.btn_back.y, G.btn_back.w, G.btn_back.h, 10, Colors::kGray, 1);
+    g.drawTextCenteredXY(L_.compact ? g_font16 : g_font18, G.btn_back.cx(), G.btn_back.cy(),
                          tr("◀ 返回", "◀ Back", "◀ 戻る"), Colors::kPlateLight, false);
 
-    // Collect displayed packed cards
-    uint8_t cards[64] = {};
-    int total_cards = 0;
-    if (active_profile_.loaded && active_profile_.deck_count > 0) {
-        for (int i = 0; i < active_profile_.deck_count && total_cards < 64; ++i) {
-            uint8_t ci = active_profile_.deck[i];
-            if (ci < active_profile_.collection_count) {
-                cards[total_cards++] = active_profile_.collection[ci];
+    // Player Identity + Count Pill + Kind Breakdown
+    int tx = G.btn_back.x + G.btn_back.w + (L_.compact ? 6 : 10);
+    int max_tw = G.curve_box.x - tx - 8;
+    if (!L_.compact) {
+        if (active_profile_.loaded) {
+            VectorArt::drawNfcWaveIcon(g, tx + 8, 21, 7, Colors::kCozyMint);
+            tx += 20;
+            max_tw -= 20;
+        }
+        char cnt_pill[16];
+        snprintf(cnt_pill, sizeof(cnt_pill), "%d张", st.total);
+        if (i18n::current() == Lang::EN) snprintf(cnt_pill, sizeof(cnt_pill), "%d", st.total);
+        else if (i18n::current() == Lang::JA) snprintf(cnt_pill, sizeof(cnt_pill), "%d枚", st.total);
+        int pw = g.measureText(g_font16, cnt_pill) + 12;
+        int name_w = std::max(40, max_tw - pw - 6);
+        const char* owner_name = active_profile_.loaded ? active_profile_.name
+                                                        : tr("默认牌组", "Default Deck", "標準デッキ");
+        g.drawTextVCenteredClipped(g_font20, tx, 20, name_w, owner_name, Colors::kCozyIvoryHi, false);
+        int actual_nw = std::min(name_w, g.measureText(g_font20, owner_name));
+        int px = tx + actual_nw + 6;
+        g.fillRoundRect(px, 9, pw, 22, 11, active_profile_.loaded ? Colors::kCozyMint : Colors::kCozyGold);
+        g.drawTextCenteredXY(g_font16, px + pw / 2, 20, cnt_pill, Colors::kCozyInk, false);
+
+        char sub[96];
+        if (active_profile_.loaded) {
+            snprintf(sub, sizeof(sub), tr("%u胜%u负 · 主%d 配%d 技%d", "%uW %uL · U%d A%d S%d", "%u勝%u敗 · 本%d 配%d 技%d"),
+                     active_profile_.wins, active_profile_.losses, st.kind_cnt[0], st.kind_cnt[1], st.kind_cnt[2]);
+        } else {
+            snprintf(sub, sizeof(sub), tr("主控%d · 配件%d · 技能%d", "Unit %d · Add %d · Tac %d", "本体%d · 拡張%d · 戦術%d"),
+                     st.kind_cnt[0], st.kind_cnt[1], st.kind_cnt[2]);
+        }
+        g.drawTextVCenteredClipped(g_font16, G.btn_back.x + G.btn_back.w + 10, 45, G.curve_box.x - (G.btn_back.x + G.btn_back.w + 16),
+                                   sub, Colors::kGray, false);
+    } else {
+        const char* owner_name = active_profile_.loaded ? active_profile_.name : tr("默认牌组", "Default", "標準");
+        g.drawTextVCenteredClipped(g_font16, tx, G.header.cy(), max_tw, owner_name, Colors::kCozyMint, false);
+    }
+
+    int curve_hi = (deck_view_sel_ >= 0 && deck_view_sel_ < st.unique_count)
+                 ? (std::clamp(static_cast<int>(st.items[deck_view_sel_].cost), 1, 6) - 1)
+                 : deck_view_page_;
+    drawManaCurveWidget(g, G.curve_box, st.curve, curve_hi);
+
+    // 2. Left Panel: Hearthstone Auto-Sorted Card Strip List (vertically scrollable!)
+    g.fillRoundRectAlpha(G.strip_panel.x, G.strip_panel.y, G.strip_panel.w, G.strip_panel.h, 12, Colors::kCozyTray, 175);
+    g.drawRoundRect(G.strip_panel.x, G.strip_panel.y, G.strip_panel.w, G.strip_panel.h, 12, rgb565(64, 92, 98), 1);
+
+    const int stride = G.strip_row_h + G.strip_gap;
+    const int content_h = st.unique_count * stride;
+    const int max_scroll = std::max(0, content_h - G.strip_list.h);
+    deck_strip_scroll_ = std::clamp(deck_strip_scroll_, 0, max_scroll);
+
+    g.setClipRect(G.strip_list.x, G.strip_list.y, G.strip_list.w, G.strip_list.h);
+    for (int i = 0; i < st.unique_count; ++i) {
+        const auto& it = st.items[i];
+        const auto& c = getCardDef(it.card_id);
+        bool sel = (i == deck_view_sel_);
+        int ry = G.strip_list.y + i * stride - deck_strip_scroll_;
+        if (ry + G.strip_row_h < G.strip_list.y || ry > G.strip_list.y + G.strip_list.h) continue;
+
+        int rx = G.strip_list.x + (sel ? 4 : 0);
+        int rw = G.strip_list.w - (max_scroll > 0 ? 8 : 2) - (sel ? 4 : 0);
+        uint16_t sc = shellColor(it.shell);
+        uint16_t fill = sel ? Colors::kCozyIvoryHi : kindBgColor(c.kind);
+        uint16_t bdr  = sel ? Colors::kCozyGold : GfxCanvas::blend(sc, Colors::kBlack, 60);
+
+        g.fillRoundRect(rx, ry, rw, G.strip_row_h, L_.compact ? 6 : 9, fill);
+        g.drawRoundRect(rx, ry, rw, G.strip_row_h, L_.compact ? 6 : 9, bdr, sel ? 2 : 1);
+
+        // Left vertical rarity color stripe
+        g.fillRoundRect(rx + 2, ry + 3, L_.compact ? 4 : 5, G.strip_row_h - 6, 2, sc);
+
+        // Gold Cost Gem
+        int cr = L_.compact ? 8 : 11;
+        int ccx = rx + (L_.compact ? 16 : 21);
+        int ccy = ry + G.strip_row_h / 2;
+        g.fillCircle(ccx, ccy, cr, Colors::kCozyGold);
+        g.drawCircle(ccx, ccy, cr, Colors::kCozyGoldDk, 1);
+        char cnum[6];
+        snprintf(cnum, sizeof(cnum), "%u", it.cost);
+        g.drawTextCenteredXY(L_.compact ? g_font16 : g_font18, ccx, ccy, cnum, Colors::kCozyInk, false);
+
+        // Right mini 3D sprite + optional x2 count badge
+        int right_res = L_.compact ? 6 : 8;
+        if (it.count > 1) {
+            char xbuf[8];
+            snprintf(xbuf, sizeof(xbuf), "×%u", it.count);
+            int xw = L_.compact ? 22 : 28;
+            int xh = L_.compact ? 16 : 22;
+            int xx = rx + rw - xw - 4;
+            g.fillRoundRect(xx, ccy - xh / 2, xw, xh, 5, Colors::kCozyTray);
+            g.drawTextCenteredXY(g_font16, xx + xw / 2, ccy, xbuf, Colors::kCozyGold, false);
+            right_res = xw + 8;
+        }
+        if (!L_.compact) {
+            int isz = 26;
+            int ix = rx + rw - right_res - isz / 2;
+            VectorArt::drawCardGadgetIcon(g, ix, ccy, isz, c, sc);
+            right_res += isz + 4;
+        }
+
+        // Crisp Card Name
+        int nx = rx + (L_.compact ? 28 : 37);
+        int nw = std::max(20, rw - (nx - rx) - right_res);
+        g.drawTextVCenteredClipped(L_.compact ? g_font16 : g_font18, nx, ccy, nw, c.name(), Colors::kCozyInk, false);
+    }
+    g.resetClipRect();
+
+    // Sleek vertical scrollbar thumb on Strip Panel when scrollable
+    if (max_scroll > 0) {
+        int track_h = G.strip_list.h - 8;
+        int thumb_h = std::max(26, (track_h * G.strip_list.h) / std::max(1, content_h));
+        int thumb_y = G.strip_list.y + 4 + ((track_h - thumb_h) * deck_strip_scroll_) / max_scroll;
+        int track_x = G.strip_panel.x + G.strip_panel.w - 6;
+        g.fillRoundRect(track_x, G.strip_list.y + 4, 3, track_h, 1, rgb565(36, 54, 62));
+        g.fillRoundRect(track_x, thumb_y, 3, thumb_h, 1, Colors::kCozyGold);
+    }
+
+    // 3. Right Panel: Collector Hero Card Showcase Stage!
+    g.drawSoftShadowPanel(G.stage_panel.x, G.stage_panel.y, G.stage_panel.w, G.stage_panel.h,
+                          14, rgb565(30, 56, 62), rgb565(74, 108, 114), 1, 4);
+
+    if (deck_view_sel_ >= 0 && deck_view_sel_ < st.unique_count) {
+        const auto& it = st.items[deck_view_sel_];
+        const auto& c = getCardDef(it.card_id);
+        drawHeroCollectibleCard(g, G.hero_card, it.card_id, it.shell);
+
+        // Shell Rarity & Bonus Pill
+        uint16_t sc = shellColor(it.shell);
+        const char* bonus_txt = "";
+        switch (it.shell) {
+            case CardShell::RED:    bonus_txt = tr("红壳 · 限定 (+1攻/+1耐)", "RED · Legend (+1/+1)", "赤シェル (+1/+1)"); break;
+            case CardShell::PURPLE: bonus_txt = tr("紫壳 · 史诗 (+1攻)", "PURPLE · Epic (+1 ATK)", "紫シェル (+1攻)"); break;
+            case CardShell::BLUE:   bonus_txt = tr("蓝壳 · 精良 (+1耐)", "BLUE · Rare (+1 HP)", "青シェル (+1耐)"); break;
+            case CardShell::GREEN:
+            default:                bonus_txt = tr("绿壳 · 标准版", "GREEN · Standard", "緑シェル · 標準"); break;
+        }
+        g.fillRoundRect(G.rarity_pill.x, G.rarity_pill.y, G.rarity_pill.w, G.rarity_pill.h, G.rarity_pill.h / 2, sc);
+        g.drawTextCenteredXY(g_font16, G.rarity_pill.cx(), G.rarity_pill.cy(), bonus_txt, Colors::kCozyInk, false);
+
+        // Wrapped Effect Description Card Plaque
+        g.fillRoundRect(G.desc_box.x, G.desc_box.y, G.desc_box.w, G.desc_box.h, 10, Colors::kCozyIvory);
+        g.drawRoundRect(G.desc_box.x, G.desc_box.y, G.desc_box.w, G.desc_box.h, 10, Colors::kPlateSub, 1);
+        const BitmapFont& fdesc = L_.compact ? g_font16 : g_font18;
+        int lh = L_.compact ? 16 : 24;
+        int top_pad = (G.desc_box.h - lh * 2) / 2;
+        if (g.measureText(fdesc, c.desc()) <= G.desc_box.w - 14) {
+            g.drawTextCenteredXY(fdesc, G.desc_box.cx(), G.desc_box.cy(), c.desc(), Colors::kCozyInk, false);
+        } else {
+            g.drawTextWrappedCentered(fdesc, G.desc_box.cx(), G.desc_box.y + std::max(2, top_pad),
+                                      G.desc_box.w - 14, lh, 2, c.desc(), Colors::kCozyInk);
+        }
+
+        // Deck Rarity Bling Dots Footer (CoreP4X)
+        if (!L_.compact && G.shells_cy > 0) {
+            static constexpr CardShell kOrder[4] = { CardShell::RED, CardShell::PURPLE, CardShell::BLUE, CardShell::GREEN };
+            const int cell_w = (G.stage_panel.w - 16) / 4;
+            for (int i = 0; i < 4; ++i) {
+                int sidx = static_cast<int>(kOrder[i]);
+                int sx = G.stage_panel.x + 8 + i * cell_w;
+                g.fillCircle(sx + 10, G.shells_cy, 5, shellColor(kOrder[i]));
+                char sb[10];
+                snprintf(sb, sizeof(sb), "×%d", st.shell_cnt[sidx]);
+                g.drawTextVCentered(g_font16, sx + 19, G.shells_cy, sb,
+                                    st.shell_cnt[sidx] > 0 ? Colors::kCozyIvory : Colors::kGrayDark, false);
             }
         }
-    } else if (!eng_.initialDeck(0).empty()) {
-        for (uint8_t b : eng_.initialDeck(0)) {
-            if (total_cards < 64) cards[total_cards++] = b;
-        }
-    } else {
-        for (uint8_t i = 0; i < 12; ++i) {
-            cards[total_cards++] = packCardByte(i, CardShell::GREEN);
-        }
     }
 
-    const int cols = 4;
-    const int rows = L_.compact ? 2 : 3;
-    const int per_page = cols * rows;
-    const int total_pages = std::max(1, (total_cards + per_page - 1) / per_page);
-    deck_view_page_ = std::clamp(deck_view_page_, 0, total_pages - 1);
-
-    char hbuf[96];
+    // 4. Bottom Tactile Action Bar
     if (active_profile_.loaded) {
-        snprintf(hbuf, sizeof(hbuf),
-                 tr("%s 的牌组 (%d张)", "%s's Deck (%d)", "%s のデッキ (%d枚)"),
-                 active_profile_.name, total_cards);
-    } else if (total_pages > 1) {
-        snprintf(hbuf, sizeof(hbuf),
-                 tr("默认牌组 (%d张 · %d/%d)", "Default (%d · %d/%d)", "標準デッキ (%d · %d/%d)"),
-                 total_cards, deck_view_page_ + 1, total_pages);
+        g.drawSoftShadowPanel(G.btn_edit.x, G.btn_edit.y, G.btn_edit.w, G.btn_edit.h, 14,
+                              Colors::kCozyOrange, Colors::kCozyOrangeDk, 2, 3);
+        g.drawTextCenteredXY(fb, G.btn_edit.cx(), G.btn_edit.cy(),
+                             tr("编辑牌组 (50选12)", "Edit Deck (50→12)", "デッキ編成 (50→12)"), Colors::kWhite, true);
+
+        g.drawSoftShadowPanel(G.btn_new.x, G.btn_new.y, G.btn_new.w, G.btn_new.h, 14,
+                              Colors::kCozyIvory, Colors::kCozyMint, 2, 3);
+        g.drawTextCenteredXY(fb, G.btn_new.cx(), G.btn_new.cy(),
+                             tr("重新制卡", "Forge New Card", "新規カード作成"), Colors::kCozyInk, false);
     } else {
-        snprintf(hbuf, sizeof(hbuf),
-                 tr("默认牌组 (%d张)", "Default Deck (%d)", "標準デッキ (%d枚)"), total_cards);
-    }
-    int title_x = btn_back.x + btn_back.w + 10;
-    g.drawTextVCenteredClipped(fh, title_x, hh / 2, L_.w - title_x - 10, hbuf,
-                               active_profile_.loaded ? Colors::kCozyMint : Colors::kCozyGold, false);
-
-    // 4x3 card grid (all 12 custom deck cards on ONE screen on CoreP4X!)
-    int gx0 = L_.compact ? 6 : 12;
-    int gy0 = L_.compact ? 26 : 52;
-    int gap = L_.compact ? 4 : 6;
-    int cw  = (L_.w - gx0 * 2 - (cols - 1) * gap) / cols;
-    int ch  = L_.compact ? 82 : 104;
-
-    for (int row = 0; row < rows; ++row) {
-        for (int col = 0; col < cols; ++col) {
-            int idx = deck_view_page_ * per_page + row * cols + col;
-            if (idx >= total_cards) continue;
-            uint8_t packed = cards[idx];
-            Rect r = { gx0 + col * (cw + gap), gy0 + row * (ch + gap), cw, ch };
-            drawCollectibleCard(g, r, unpackCardId(packed), unpackCardShell(packed),
-                                true, idx == deck_view_sel_, false, 0.0f, true);
-        }
-    }
-
-    // Selected card detail / stats strip (CoreP4X)
-    if (!L_.compact) {
-        Rect dbar = { 12, 380, L_.w - 24, 28 };
-        g.fillRoundRect(dbar.x, dbar.y, dbar.w, dbar.h, 8, Colors::kCozyTray);
-        g.drawRoundRect(dbar.x, dbar.y, dbar.w, dbar.h, 8, Colors::kCozyMatGrid, 1);
-        char dbuf[160];
-        if (deck_view_sel_ >= 0 && deck_view_sel_ < total_cards) {
-            uint8_t packed = cards[deck_view_sel_];
-            const auto& c = getCardDef(unpackCardId(packed));
-            snprintf(dbuf, sizeof(dbuf), "%s [%s] · %s", c.name(), shellName(unpackCardShell(packed)), c.desc());
-            g.drawTextVCenteredClipped(g_font18, dbar.x + 10, dbar.cy(), dbar.w - 20, dbuf, Colors::kCozyIvory, false);
-        } else if (active_profile_.loaded) {
-            snprintf(dbuf, sizeof(dbuf),
-                     tr("点击卡牌查看效果 · 战绩 %u胜 %u负 · 共50张收藏",
-                        "Tap card for info · %uW %uL · 50 in collection",
-                        "カード選択で詳細 · %u勝%u敗 · 50枚所持"),
-                     active_profile_.wins, active_profile_.losses);
-            g.drawTextCenteredXY(g_font16, dbar.cx(), dbar.cy(), dbuf, Colors::kGray, false);
-        } else {
-            g.drawTextCenteredXY(g_font16, dbar.cx(), dbar.cy(),
-                                 tr("点击卡牌查看效果 · 刷 NFC 卡即可加载专属牌组",
-                                    "Tap card for info · Tap NFC card to load your deck",
-                                    "カード選択で詳細 · NFCタッチで専用デッキ読込"),
-                                 Colors::kGray, false);
-        }
-    }
-
-    // Bottom action bar
-    int by = L_.compact ? 204 : 414;
-    int bh = L_.compact ? 30 : 54;
-    if (active_profile_.loaded) {
-        if (total_pages > 1) {
-            Rect btn_prev = L_.compact ? Rect{ 6, by, 38, bh } : Rect{ 12, by, 54, bh };
-            Rect btn_next = L_.compact ? Rect{ 48, by, 38, bh } : Rect{ 72, by, 54, bh };
-            Rect btn_edit = L_.compact ? Rect{ 92, by, 114, bh } : Rect{ 134, by, 168, bh };
-            Rect btn_new  = L_.compact ? Rect{ 212, by, 102, bh } : Rect{ 310, by, 158, bh };
-            g.drawSoftShadowPanel(btn_prev.x, btn_prev.y, btn_prev.w, btn_prev.h, 10, Colors::kPanelMid, Colors::kGray, 1, 2);
-            g.drawTextCenteredXY(fb, btn_prev.cx(), btn_prev.cy(), "◀", Colors::kPlateLight, false);
-            g.drawSoftShadowPanel(btn_next.x, btn_next.y, btn_next.w, btn_next.h, 10, Colors::kPanelMid, Colors::kGray, 1, 2);
-            g.drawTextCenteredXY(fb, btn_next.cx(), btn_next.cy(), "▶", Colors::kPlateLight, false);
-            g.drawSoftShadowPanel(btn_edit.x, btn_edit.y, btn_edit.w, btn_edit.h, 12, Colors::kCozyOrange, Colors::kCozyOrangeDk, 2, 3);
-            g.drawTextCenteredXY(fb, btn_edit.cx(), btn_edit.cy(), tr("编辑牌组", "Edit Deck", "デッキ編集"), Colors::kWhite, true);
-            g.drawSoftShadowPanel(btn_new.x, btn_new.y, btn_new.w, btn_new.h, 12, Colors::kCozyIvory, Colors::kCozyMint, 2, 3);
-            g.drawTextCenteredXY(fb, btn_new.cx(), btn_new.cy(), tr("重新制卡", "New Card", "新規作成"), Colors::kCozyInk, false);
-        } else {
-            Rect btn_edit = L_.compact ? Rect{ 8, by, 154, bh } : Rect{ 12, by, 224, bh };
-            Rect btn_new  = L_.compact ? Rect{ 168, by, 144, bh } : Rect{ 246, by, 222, bh };
-            g.drawSoftShadowPanel(btn_edit.x, btn_edit.y, btn_edit.w, btn_edit.h, 12, Colors::kCozyOrange, Colors::kCozyOrangeDk, 2, 3);
-            g.drawTextCenteredXY(fb, btn_edit.cx(), btn_edit.cy(),
-                                 tr("编辑牌组 / 写卡", "Edit / Write NFC", "編成・NFC書込"), Colors::kWhite, true);
-            g.drawSoftShadowPanel(btn_new.x, btn_new.y, btn_new.w, btn_new.h, 12, Colors::kCozyIvory, Colors::kCozyMint, 2, 3);
-            g.drawTextCenteredXY(fb, btn_new.cx(), btn_new.cy(),
-                                 tr("重新制卡", "Forge New Card", "新規カード作成"), Colors::kCozyInk, false);
-        }
-    } else {
-        if (total_pages > 1) {
-            Rect btn_prev  = L_.compact ? Rect{ 6, by, 42, bh } : Rect{ 12, by, 62, bh };
-            Rect btn_next  = L_.compact ? Rect{ 52, by, 42, bh } : Rect{ 80, by, 62, bh };
-            Rect btn_forge = L_.compact ? Rect{ 100, by, 214, bh } : Rect{ 150, by, 318, bh };
-            g.drawSoftShadowPanel(btn_prev.x, btn_prev.y, btn_prev.w, btn_prev.h, 10, Colors::kPanelMid, Colors::kGray, 1, 2);
-            g.drawTextCenteredXY(fb, btn_prev.cx(), btn_prev.cy(), "◀", Colors::kPlateLight, false);
-            g.drawSoftShadowPanel(btn_next.x, btn_next.y, btn_next.w, btn_next.h, 10, Colors::kPanelMid, Colors::kGray, 1, 2);
-            g.drawTextCenteredXY(fb, btn_next.cx(), btn_next.cy(), "▶", Colors::kPlateLight, false);
-            g.drawSoftShadowPanel(btn_forge.x, btn_forge.y, btn_forge.w, btn_forge.h, 12, Colors::kCozyOrange, Colors::kCozyOrangeDk, 2, 3);
-            g.drawTextCenteredXY(fb, btn_forge.cx(), btn_forge.cy(),
-                                 tr("玩家制卡 / 初始化NFC", "Forge NFC Player Card", "NFCプレイヤー作成"), Colors::kWhite, true);
-        } else {
-            Rect btn_forge = L_.compact ? Rect{ 8, by, L_.w - 16, bh } : Rect{ 12, by, L_.w - 24, bh };
-            g.drawSoftShadowPanel(btn_forge.x, btn_forge.y, btn_forge.w, btn_forge.h, 12, Colors::kCozyOrange, Colors::kCozyOrangeDk, 2, 3);
-            g.drawTextCenteredXY(fb, btn_forge.cx(), btn_forge.cy(),
-                                 tr("玩家制卡 / 初始化NFC (送50张卡)", "Forge NFC Card (50 Free)", "NFCプレイヤー作成 (50枚)"),
-                                 Colors::kWhite, true);
-        }
+        g.drawSoftShadowPanel(G.btn_forge.x, G.btn_forge.y, G.btn_forge.w, G.btn_forge.h, 14,
+                              Colors::kCozyOrange, Colors::kCozyOrangeDk, 2, 3);
+        g.drawTextCenteredXY(fb, G.btn_forge.cx(), G.btn_forge.cy(),
+                             tr("玩家制卡 / 初始化NFC (送50张卡)", "Forge NFC Player Card (50 Free)", "NFCプレイヤー作成 (50枚進呈)"),
+                             Colors::kWhite, true);
     }
 }
 
@@ -3248,74 +3797,183 @@ void PulseClashUi::renderPackOpen(GfxCanvas& g, uint32_t now_ms) {
 }
 
 // ============================================================================
-// Wizard Step 3: Build Your 12-Card Deck from the 50-Card Collection!
+// Hearthstone Split-Screen Deck Builder (Left Filterable Binder + Right Live Strip)
 // ============================================================================
 void PulseClashUi::renderDeckBuild(GfxCanvas& g, uint32_t) {
     g.clear(Colors::kCozyMat);
     g.drawDotGrid(0, 0, L_.w, L_.h, 16, Colors::kCozyMatGrid);
 
-    const BitmapFont& fh = L_.compact ? g_font20 : g_font26;
+    const DeckBuildGeom G = DeckBuildGeom::make(L_);
     const BitmapFont& fb = L_.compact ? g_font16 : g_font20;
+    DeckStats st = buildProfileDeckStats(draft_profile_);
+    const bool ready = (draft_profile_.deck_count == kPlayerDeckSize);
 
-    int hh = L_.compact ? 24 : 46;
-    g.fillRect(0, 0, L_.w, hh, Colors::kPanelDark);
-    g.fillRect(0, hh - 2, L_.w, 2, Colors::kCyan);
+    // 1. Top Hearthstone Header + LIVE Mana Curve (bars update on every tap!)
+    g.fillRect(G.header.x, G.header.y, G.header.w, G.header.h, Colors::kCozyTray);
+    g.fillRect(0, G.header.h - 2, L_.w, 2, ready ? Colors::kCozyGold : Colors::kCozyMint);
 
-    Rect btn_back = L_.compact ? Rect{ 4, 2, 58, 20 } : Rect{ 8, 6, 84, 34 };
-    g.fillRoundRect(btn_back.x, btn_back.y, btn_back.w, btn_back.h, 6, Colors::kPanelMid);
-    g.drawRoundRect(btn_back.x, btn_back.y, btn_back.w, btn_back.h, 6, Colors::kGray, 1);
-    g.drawTextCenteredXY(L_.compact ? g_font16 : g_font18, btn_back.cx(), btn_back.cy(),
+    g.fillRoundRect(G.btn_back.x, G.btn_back.y, G.btn_back.w, G.btn_back.h, 10, Colors::kPanelMid);
+    g.drawRoundRect(G.btn_back.x, G.btn_back.y, G.btn_back.w, G.btn_back.h, 10, Colors::kGray, 1);
+    g.drawTextCenteredXY(L_.compact ? g_font16 : g_font18, G.btn_back.cx(), G.btn_back.cy(),
                          tr("◀ 返回", "◀ Back", "◀ 戻る"), Colors::kPlateLight, false);
 
-    char hbuf[80];
-    snprintf(hbuf, sizeof(hbuf),
-             tr("选卡组 %u/12 · 第%d/5页", "Deck %u/12 · Page %d/5", "編成 %u/12 · %d/5頁"),
-             draft_profile_.deck_count, deck_page_ + 1);
-    g.drawTextCenteredXY(L_.compact ? g_font16 : g_font20, L_.w / 2 + 34, hh / 2,
-                         hbuf, draft_profile_.deck_count == kPlayerDeckSize ? Colors::kGreen : Colors::kGold, false);
+    int tx = G.btn_back.x + G.btn_back.w + (L_.compact ? 6 : 10);
+    if (!L_.compact) {
+        char cnt_buf[16];
+        snprintf(cnt_buf, sizeof(cnt_buf), "%u/12", draft_profile_.deck_count);
+        int pw = g.measureText(g_font18, cnt_buf) + 14;
+        g.drawTextVCenteredClipped(g_font20, tx, 20, G.curve_box.x - tx - pw - 12,
+                                   tr("编辑卡组", "Deck Builder", "デッキ編成"), Colors::kCozyIvoryHi, false);
+        int lbl_w = g.measureText(g_font20, tr("编辑卡组", "Deck Builder", "デッキ編成"));
+        int px = std::min(G.curve_box.x - pw - 8, tx + lbl_w + 8);
+        g.fillRoundRect(px, 8, pw, 24, 12, ready ? Colors::kCozyMint : Colors::kCozyGold);
+        g.drawTextCenteredXY(g_font18, px + pw / 2, 20, cnt_buf, Colors::kCozyInk, false);
 
-    // 5x2 grid of 10 cards for current page
-    int gx0 = L_.compact ? 6 : 12;
-    int gy0 = L_.compact ? 26 : 54;
-    int gap = L_.compact ? 3 : 6;
-    int cw  = (L_.w - gx0 * 2 - 4 * gap) / 5;
-    int ch  = L_.compact ? 84 : 168;
+        char sub[80];
+        snprintf(sub, sizeof(sub), tr("主控%d · 配件%d · 技能%d", "Unit %d · Add %d · Tac %d", "本体%d · 拡張%d · 戦術%d"),
+                 st.kind_cnt[0], st.kind_cnt[1], st.kind_cnt[2]);
+        g.drawTextVCenteredClipped(g_font16, tx, 45, G.curve_box.x - tx - 8, sub, Colors::kGray, false);
+    } else {
+        char hbuf[32];
+        snprintf(hbuf, sizeof(hbuf), "%u/12", draft_profile_.deck_count);
+        g.drawTextVCentered(g_font16, tx, G.header.cy(), hbuf, ready ? Colors::kCozyMint : Colors::kCozyGold, false);
+    }
+    drawManaCurveWidget(g, G.curve_box, st.curve, -1);
+
+    // 2. Left Panel: Filter Tabs + 3x2 Cost-Sorted Collection Binder
+    const char* filter_labels[4] = {
+        tr("全部", "All", "全て"),
+        tr("主控", "Unit", "本体"),
+        tr("配件", "Add", "拡張"),
+        tr("技能", "Tac", "戦術"),
+    };
+    for (int i = 0; i < 4; ++i) {
+        Rect r = G.filter_btn[i];
+        bool act = (deck_filter_ == i);
+        g.fillRoundRect(r.x, r.y, r.w, r.h, L_.compact ? 6 : 10, act ? Colors::kCozyIvory : Colors::kCozyTray);
+        g.drawRoundRect(r.x, r.y, r.w, r.h, L_.compact ? 6 : 10, act ? Colors::kCozyMint : rgb565(64, 92, 98), act ? 2 : 1);
+        g.drawTextCenteredXY(L_.compact ? g_font16 : g_font18, r.cx(), r.cy(), filter_labels[i],
+                             act ? Colors::kCozyInk : Colors::kCozyIvory, false);
+    }
+
+    int indices[64];
+    const int filtered_cnt = buildFilteredCollection(draft_profile_, deck_filter_, indices);
+    const int total_pages = std::max(1, (filtered_cnt + 5) / 6);
+    deck_page_ = std::clamp(deck_page_, 0, total_pages - 1);
+
     for (int row = 0; row < 2; ++row) {
-        for (int col = 0; col < 5; ++col) {
-            int idx = deck_page_ * 10 + row * 5 + col;
-            if (idx >= draft_profile_.collection_count) continue;
-            uint8_t packed = draft_profile_.collection[idx];
-            bool in_deck = draft_profile_.isInDeck(idx);
-            Rect r = { gx0 + col * (cw + gap), gy0 + row * (ch + gap), cw, ch };
+        for (int col = 0; col < 3; ++col) {
+            int f_idx = deck_page_ * 6 + row * 3 + col;
+            if (f_idx >= filtered_cnt) continue;
+            int col_idx = indices[f_idx];
+            uint8_t packed = draft_profile_.collection[col_idx];
+            bool in_deck = draft_profile_.isInDeck(col_idx);
+            Rect r = { G.grid_x + col * (G.cw + G.cgap), G.grid_y + row * (G.ch + G.cgap), G.cw, G.ch };
             drawCollectibleCard(g, r, unpackCardId(packed), unpackCardShell(packed),
-                                true, in_deck, in_deck, 0.0f, true);
+                                true, in_deck, in_deck, 0.0f, L_.compact);
         }
     }
 
-    int by = L_.compact ? 204 : 412;
-    int bh = L_.compact ? 30 : 56;
-    Rect btn_prev  = L_.compact ? Rect{ 6, by, 44, bh }    : Rect{ 10, by, 68, bh };
-    Rect btn_next  = L_.compact ? Rect{ 54, by, 44, bh }   : Rect{ 84, by, 68, bh };
-    Rect btn_auto  = L_.compact ? Rect{ 104, by, 92, bh }  : Rect{ 160, by, 132, bh };
-    Rect btn_write = L_.compact ? Rect{ 202, by, 112, bh } : Rect{ 300, by, 170, bh };
+    // Binder page navigation bar
+    g.fillRoundRect(G.btn_prev.x, G.btn_prev.y, G.btn_prev.w, G.btn_prev.h, 9, Colors::kCozyTray);
+    g.drawRoundRect(G.btn_prev.x, G.btn_prev.y, G.btn_prev.w, G.btn_prev.h, 9, rgb565(74, 104, 110), 1);
+    g.drawTextCenteredXY(L_.compact ? g_font16 : g_font20, G.btn_prev.cx(), G.btn_prev.cy(), "◀", Colors::kCozyIvory, false);
 
-    g.drawHardShadowPanel(btn_prev.x, btn_prev.y, btn_prev.w, btn_prev.h, 8, Colors::kPanelMid, Colors::kGrayDark, Colors::kShadow, 2, 2);
-    g.drawTextCenteredXY(fh, btn_prev.cx(), btn_prev.cy(), "◀", Colors::kPlateLight, false);
+    g.fillRoundRect(G.btn_next.x, G.btn_next.y, G.btn_next.w, G.btn_next.h, 9, Colors::kCozyTray);
+    g.drawRoundRect(G.btn_next.x, G.btn_next.y, G.btn_next.w, G.btn_next.h, 9, rgb565(74, 104, 110), 1);
+    g.drawTextCenteredXY(L_.compact ? g_font16 : g_font20, G.btn_next.cx(), G.btn_next.cy(), "▶", Colors::kCozyIvory, false);
 
-    g.drawHardShadowPanel(btn_next.x, btn_next.y, btn_next.w, btn_next.h, 8, Colors::kPanelMid, Colors::kGrayDark, Colors::kShadow, 2, 2);
-    g.drawTextCenteredXY(fh, btn_next.cx(), btn_next.cy(), "▶", Colors::kPlateLight, false);
+    char pbuf[32];
+    snprintf(pbuf, sizeof(pbuf), tr("%d / %d 页", "P%d / %d", "%d / %d頁"), deck_page_ + 1, total_pages);
+    g.drawTextCenteredXY(L_.compact ? g_font16 : g_font18, G.page_cx, G.page_cy, pbuf, Colors::kCozyIvory, false);
 
-    g.drawHardShadowPanel(btn_auto.x, btn_auto.y, btn_auto.w, btn_auto.h, 8, Colors::kPanelMid, Colors::kCyan, Colors::kShadow, 2, 2);
-    g.drawTextCenteredXY(fb, btn_auto.cx(), btn_auto.cy(),
-                         tr("智能配组", "Auto Deck", "自動編成"), Colors::kCyan, false);
+    // 3. Right Panel: LIVE Hearthstone Active Deck Strip (tap any row to remove!)
+    g.fillRoundRectAlpha(G.strip_panel.x, G.strip_panel.y, G.strip_panel.w, G.strip_panel.h, 12, Colors::kCozyTray, 195);
+    g.drawRoundRect(G.strip_panel.x, G.strip_panel.y, G.strip_panel.w, G.strip_panel.h, 12,
+                    ready ? Colors::kCozyGold : Colors::kCozyMint, 2);
 
-    bool ready = (draft_profile_.deck_count == kPlayerDeckSize);
-    g.drawHardShadowPanel(btn_write.x, btn_write.y, btn_write.w, btn_write.h, 10,
-                          ready ? Colors::kOrange : Colors::kPanelMid,
-                          ready ? Colors::kPlateLight : Colors::kGrayDark, Colors::kShadow, 2, 3);
-    g.drawTextCenteredXY(fb, btn_write.cx(), btn_write.cy(),
+    const char* strip_hdr = (st.total > 0)
+        ? tr("点条目移除", "Tap to remove", "タップで外す")
+        : tr("请点左侧选卡", "Pick on left", "左から選択");
+    g.drawTextCenteredXY(g_font16, G.strip_panel.cx(), G.strip_panel.y + (L_.compact ? 9 : 14),
+                         strip_hdr, ready ? Colors::kCozyGold : Colors::kGray, false);
+
+    const int stride = G.strip_row_h + G.strip_gap;
+    const int content_h = st.unique_count * stride;
+    const int max_scroll = std::max(0, content_h - G.strip_list.h);
+    deck_strip_scroll_ = std::clamp(deck_strip_scroll_, 0, max_scroll);
+
+    g.setClipRect(G.strip_list.x, G.strip_list.y, G.strip_list.w, G.strip_list.h);
+    for (int i = 0; i < st.unique_count; ++i) {
+        const auto& it = st.items[i];
+        const auto& c = getCardDef(it.card_id);
+        int ry = G.strip_list.y + i * stride - deck_strip_scroll_;
+        if (ry + G.strip_row_h < G.strip_list.y || ry > G.strip_list.y + G.strip_list.h) continue;
+
+        int rw = G.strip_list.w - (max_scroll > 0 ? 6 : 0);
+        uint16_t sc = shellColor(it.shell);
+        g.fillRoundRect(G.strip_list.x, ry, rw, G.strip_row_h, 7, kindBgColor(c.kind));
+        g.drawRoundRect(G.strip_list.x, ry, rw, G.strip_row_h, 7, GfxCanvas::blend(sc, Colors::kBlack, 60), 1);
+
+        // Left shell rarity stripe
+        g.fillRoundRect(G.strip_list.x + 2, ry + 3, 4, G.strip_row_h - 6, 2, sc);
+
+        // Gold Cost Gem
+        int cr = L_.compact ? 7 : 9;
+        int ccx = G.strip_list.x + (L_.compact ? 14 : 18);
+        int ccy = ry + G.strip_row_h / 2;
+        g.fillCircle(ccx, ccy, cr, Colors::kCozyGold);
+        g.drawCircle(ccx, ccy, cr, Colors::kCozyGoldDk, 1);
+        char cnum[6];
+        snprintf(cnum, sizeof(cnum), "%u", it.cost);
+        g.drawTextCenteredXY(g_font16, ccx, ccy, cnum, Colors::kCozyInk, false);
+
+        // Right count badge (x2) OR subtle coral remove pill (−)
+        int right_w = L_.compact ? 18 : 24;
+        int bx = G.strip_list.x + rw - right_w - 3;
+        if (it.count > 1) {
+            char xbuf[8];
+            snprintf(xbuf, sizeof(xbuf), "×%u", it.count);
+            g.fillRoundRect(bx, ccy - 9, right_w, 18, 5, Colors::kCozyTray);
+            g.drawTextCenteredXY(g_font16, bx + right_w / 2, ccy, xbuf, Colors::kCozyGold, false);
+        } else {
+            g.fillCircle(bx + right_w / 2, ccy, L_.compact ? 6 : 8, Colors::kCozyCoral);
+            g.fillRect(bx + right_w / 2 - 4, ccy - 1, 9, 2, Colors::kWhite);
+        }
+
+        // Card Name
+        int nx = G.strip_list.x + (L_.compact ? 24 : 31);
+        int nw = std::max(16, bx - nx - 3);
+        g.drawTextVCenteredClipped(g_font16, nx, ccy, nw, c.name(), Colors::kCozyInk, false);
+    }
+    g.resetClipRect();
+
+    if (max_scroll > 0) {
+        int track_h = G.strip_list.h - 6;
+        int thumb_h = std::max(22, (track_h * G.strip_list.h) / std::max(1, content_h));
+        int thumb_y = G.strip_list.y + 3 + ((track_h - thumb_h) * deck_strip_scroll_) / max_scroll;
+        int track_x = G.strip_panel.x + G.strip_panel.w - 5;
+        g.fillRoundRect(track_x, G.strip_list.y + 3, 3, track_h, 1, rgb565(36, 54, 62));
+        g.fillRoundRect(track_x, thumb_y, 3, thumb_h, 1, Colors::kCozyGold);
+    }
+
+    // 4. Bottom Action Bar: Clear | Smart Auto-Fill | Write NFC
+    g.drawSoftShadowPanel(G.btn_clear.x, G.btn_clear.y, G.btn_clear.w, G.btn_clear.h, 12,
+                          Colors::kCozyTray, Colors::kCozyCoral, 2, 3);
+    g.drawTextCenteredXY(fb, G.btn_clear.cx(), G.btn_clear.cy(),
+                         tr("清空", "Clear", "クリア"), Colors::kCozyCoral, false);
+
+    g.drawSoftShadowPanel(G.btn_auto.x, G.btn_auto.y, G.btn_auto.w, G.btn_auto.h, 12,
+                          Colors::kCozyIvory, Colors::kCozyMint, 2, 3);
+    g.drawTextCenteredXY(fb, G.btn_auto.cx(), G.btn_auto.cy(),
+                         tr("智能配组", "Auto Deck", "自動編成"), Colors::kCozyInk, false);
+
+    g.drawSoftShadowPanel(G.btn_write.x, G.btn_write.y, G.btn_write.w, G.btn_write.h, 12,
+                          ready ? Colors::kCozyOrange : Colors::kPanelMid,
+                          ready ? Colors::kCozyOrangeDk : Colors::kGrayDark, 2, 3);
+    g.drawTextCenteredXY(fb, G.btn_write.cx(), G.btn_write.cy(),
                          tr("写卡完成 ▶", "Write NFC ▶", "カード書込 ▶"),
-                         ready ? Colors::kInkDark : Colors::kGray, false);
+                         ready ? Colors::kWhite : Colors::kGray, ready);
 }
 
 // ============================================================================

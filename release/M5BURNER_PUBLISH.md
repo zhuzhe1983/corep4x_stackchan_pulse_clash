@@ -4,8 +4,9 @@
 
 ## 1. 待上传文件
 - **合并固件（推荐，单文件从 `0x0` 烧录）**：`PulseClash_CoreP4X_StackChan_v1.0.0_merged_0x0.bin`
-  - 芯片：`ESP32-P4`（Flash: `16MB`, Mode: `DIO`, Freq: `80MHz`）
+  - 芯片：`ESP32-P4`（Flash: `16MB`, Mode: `DIO`, Freq: `80MHz`，大小 `2.56 MiB`）
   - 烧录偏移：**`0x0`**（已内置 `0x2000` bootloader、`0x9000` partition-table、`0x30000` app）
+  - `SHA256`: `75720c779f4c997ed15dc3826c8cdb0030c01eebf3ba436d26a8bd3635278190`
 - **封面图**：`cover_pulse_clash_corep4x.png`（`800×450` 16:9 封面）
 
 > 如需分片上传，也可直接使用 `../build/` 中的三个文件：
@@ -29,14 +30,14 @@ A cozy tabletop collectible card battle game with live servo emotions, RGB light
 Features:
 - 4-Way Touch Controls: Swipe up, hold, double-tap, or tap-card + tap-table to play; swipe horizontally on overflowing hand/board rows.
 - Live StackChan Rival: Dynamic 3/4 OLED expressions, servo body reactions, RGB effects, and 19 synthesized digital-pulse SFX.
-- NFC Player Card System (NTAG215): Tap a blank card to register name, open 5 starter packs (50 cards in Green/Blue/Purple/Red shells), build a 12-card deck, and write & verify directly onto the card.
+- Hearthstone-Style Deck Studio & NFC Player Cards (NTAG215): Tap a blank card to register name, open 5 starter packs (50 cards in Green/Blue/Purple/Red shells), inspect decks with a live 6-bar Mana Curve + auto-sorted Card Strip + Hero Card Showcase, build 12-card decks in a split-screen filterable binder, and write & verify directly onto the card.
 - Full Trilingual UI (中文 / English / 日本語), optional 15s/30s turn timer, and fullscreen battle history log.
 
 ---
 《脉冲对决》M5Stack CoreP4X + StackChan 桌面卡牌对战版！
 - 治愈系手作桌游风格 UI，支持手牌与桌面卡牌左右滑动、上滑/长按/双击/点选四合一出牌。
 - 拟人化 StackChan 对手：动态 OLED 表情、双舵机肢体反应、RGB 氛围灯与 19 种脉冲街机音效。
-- 完整 NFC 玩家制卡系统（支持 NTAG215）：刷空白卡登记姓名、免费抽 5 包共 50 张绿/蓝/紫/红壳卡牌、自选 12 张出战卡组并写入校验；刷卡即可查看并出战自己的专属牌组。
+- 炉石风卡组收藏与构筑系统 + NFC 玩家制卡（支持 NTAG215）：顶部实时 6 柱法力曲线、左自动按费卡条 + 右高清大卡展台、编辑时左手筛选卡册 + 右手实时卡条联动；刷空白卡免费抽 5 包共 50 张绿/蓝/紫/红壳卡牌并写入校验。
 - 内置简体中文 / English / 日本語三语切换、15秒/30秒回合倒计时与全屏历史战报。
 ```
 

@@ -83,10 +83,12 @@ private:
     void beginPlayerInitWizard(uint32_t now_ms, bool skip_ask = false);
     void enterDeckBuilderForActive(uint32_t now_ms);
     void handleDeckViewTap(int x, int y, uint32_t now_ms);
+    void handleDeckViewDrag(int x, int y, bool is_start);
     void handleInitAskTap(int x, int y, uint32_t now_ms);
     void handleNameInputTap(int x, int y, uint32_t now_ms);
     void handlePackOpenTap(int x, int y, uint32_t now_ms);
     void handleDeckBuildTap(int x, int y, uint32_t now_ms);
+    void handleDeckBuildDrag(int x, int y, bool is_start);
     void handleWriteConfirmTap(int x, int y, uint32_t now_ms);
 
     // Pure-vector screen renderers
@@ -104,6 +106,10 @@ private:
     void renderPackOpen(GfxCanvas& g, uint32_t now_ms);
     void renderDeckBuild(GfxCanvas& g, uint32_t now_ms);
     void renderWriteConfirm(GfxCanvas& g, uint32_t now_ms);
+
+    // Shared Hearthstone × Concept C Deck Studio components
+    void drawHeroCollectibleCard(GfxCanvas& g, const Rect& r, uint8_t card_id, CardShell shell) const;
+    void drawManaCurveWidget(GfxCanvas& g, const Rect& r, const int curve[6], int highlight_bucket) const;
 
     // Shared pure-vector card & battle components
     void drawCollectibleCard(GfxCanvas& g, const Rect& r, uint8_t card_id, CardShell shell,
@@ -201,9 +207,15 @@ private:
     uint32_t last_nfc_seen_ms_ = 0;
     uint8_t opened_packs_mask_ = 0; // bit 0..4 for packs 1..5
     int view_pack_idx_ = 0;         // 0..4 currently displayed pack
-    int deck_page_ = 0;             // 0..4 (10 cards per page of 50)
-    int deck_view_page_ = 0;        // Page inside My Deck Viewer
-    int deck_view_sel_ = -1;        // Selected card index inside My Deck Viewer
+    int deck_page_ = 0;             // Filtered binder page inside DECK_BUILD
+    int deck_filter_ = 0;           // 0=All, 1=Main, 2=Attach, 3=Spell
+    int deck_strip_scroll_ = 0;     // Vertical scroll (px) for Hearthstone Card Strip
+    int deck_drag_start_y_ = 0;
+    int deck_drag_start_scroll_ = 0;
+    bool deck_strip_dragging_ = false;
+    bool deck_did_drag_ = false;
+    int deck_view_page_ = 0;        // Unused legacy / cost bucket highlight (-1=none)
+    int deck_view_sel_ = 0;         // Selected card strip index inside DECK_VIEW
     bool write_done_ok_ = false;
     char nfc_status_line_[128] = {};
     uint16_t nfc_status_col_ = Colors::kCyan;

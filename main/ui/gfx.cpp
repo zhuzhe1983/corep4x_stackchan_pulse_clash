@@ -589,3 +589,50 @@ void GfxCanvas::drawTextVCenteredClipped(const BitmapFont& font, int x, int cy, 
                                          const char* utf8, uint16_t color, bool shadow) {
     drawTextClipped(font, x, opticalTopY(font, cy, utf8), max_w, utf8, color, shadow);
 }
+
+void GfxCanvas::drawTextWrappedCentered(const BitmapFont& font, int cx, int y, int max_w, int line_h,
+                                        int max_lines, const char* utf8, uint16_t color) {
+    if (!utf8 || !utf8[0] || max_lines <= 0 || max_w <= 8) return;
+    const char* p = utf8;
+    for (int line = 0; line < max_lines && *p; ++line) {
+        while (*p == ' ') ++p;
+        if (!*p) break;
+
+        char buf[128] = {};
+        int bi = 0;
+        int cur_w = 0;
+        const char* last_space_p = nullptr;
+        int last_space_bi = 0;
+
+        while (*p && bi < 120) {
+            const char* char_start = p;
+            uint32_t cp = nextUtf8(p);
+            int char_bytes = static_cast<int>(p - char_start);
+            const GlyphInfo* g = findGlyph(font, cp);
+            int adv = g ? g->advance : (font.px_size / 2);
+
+            if (cur_w + adv > max_w && bi > 0) {
+                if (last_space_p && cp < 0x80) {
+                    p = last_space_p;
+                    bi = last_space_bi;
+                } else {
+                    p = char_start;
+                }
+                break;
+            }
+            if (bi + char_bytes >= 124) {
+                p = char_start;
+                break;
+            }
+            for (int k = 0; k < char_bytes; ++k) buf[bi++] = char_start[k];
+            cur_w += adv;
+            if (cp == ' ') {
+                last_space_p = p;
+                last_space_bi = bi - 1;
+            }
+        }
+        while (bi > 0 && buf[bi - 1] == ' ') --bi;
+        buf[bi] = '\0';
+        drawTextCenteredXY(font, cx, y + line * line_h + line_h / 2, buf, color, false);
+    }
+}

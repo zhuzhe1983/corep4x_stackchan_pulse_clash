@@ -142,6 +142,8 @@ public:
                          uint16_t color, bool shadow = false);
     void drawTextVCenteredClipped(const BitmapFont& font, int x, int cy, int max_w, const char* utf8,
                                   uint16_t color, bool shadow = false);
+    void drawTextWrappedCentered(const BitmapFont& font, int cx, int y, int max_w, int line_h,
+                                 int max_lines, const char* utf8, uint16_t color);
 
 private:
     const GlyphInfo* findGlyph(const BitmapFont& font, uint32_t cp) const;
